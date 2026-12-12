@@ -70,10 +70,19 @@ proxy.add_middleware(Firewall())
 
 `ctx.set_state()` / `get_state()` are keyed by `session_id`, so they also do not persist across calls in the modern era.
 
-Consequence for session taint (decide in Phase 2/3):
-- Our demo agent can use `mode="legacy"` to get a stable session id, **or**
-- Since a stdio proxy process serves exactly one client connection, use a per-process session id generated at proxy startup. This works regardless of the era and for Claude Desktop too.
-- The FastMCP docs mention a separate "Session State" feature for the modern era. Not investigated yet.
+**Decision (Phase 2):** the firewall session id is **one UUID per proxy process**, generated at startup.
+A stdio proxy process serves exactly one client connection, so this works in both protocol eras and with Claude Desktop.
+- Override order: `build_proxy(session_id=...)` → `--session-id` CLI flag → `FIREWALL_SESSION_ID` env var → fresh UUID.
+- FastMCP's own `ctx.session_id` is still logged as `connection_id`, for debugging only.
+- Limitation: Claude Desktop keeps one proxy process across many conversations, so they share a session (and its taint). See `limitations.md`.
+- The FastMCP docs mention a separate "Session State" feature for the modern era. Not investigated (not needed).
+
+## Environment passed to the tools subprocess
+
+`StdioTransport(env=None)` makes the MCP SDK pass only a safe default set of variables
+(`mcp.client.stdio.get_default_environment()`, e.g. PATH, APPDATA). The proxy builds the
+upstream transport with that default set **plus** an explicit allow-list (`DEMO_LOG_DIR`),
+so API keys loaded into the proxy never reach the tools process.
 
 ## Client (demo agent, tests, bench)
 
@@ -95,4 +104,24 @@ async with Client(transport, mode="legacy" | "auto", timeout=None) as c:
 
 - **FastMCP `Client` default request timeout: none (unbounded).** `Client(timeout=None)` → `read_timeout_seconds=None`. A per-call `timeout=` falls back to the client's value. `init_timeout` defaults to `fastmcp.settings.client_init_timeout`.
 - So with our own Python agent the escalation wait is not limited by the client unless we set a timeout.
-- **Claude Desktop's request timeout is not known yet.** Measure it in Phase 2 (a tool that sleeps N seconds through the proxy), then set `ESCALATION_TIMEOUT_S` below it.
+
+### Measured through the proxy (Phase 2, 2026-12-12)
+
+Setup: FastMCP `Client` with default settings (protocol negotiated: `2026-07-28`) → `firewall/proxy.py` → a probe
+server whose `sleep(seconds)` tool waits and then replies. The probe was a throwaway script, not committed.
+This exercises both hops: agent→proxy (front) and proxy→tools (the proxy's internal backend client).
+
+| Requested sleep | Outcome | Client-observed time | Calls in proxy log |
+|---|---|---|---|
+| 5 s | OK | 5.2 s | 1 |
+| 65 s | OK | 65.0 s | 1 |
+| 305 s | OK | 356.0 s | 1 |
+
+- **No timeout on either hop up to 356 s.** No retries (one `call` event per request).
+- The 305 s run took 356 s because Windows entered Modern Standby during it (Kernel-Power events 506/507 at 15:07:37–15:08:55 local time), which paused the timer. The call still completed, so the conclusion holds.
+- Conclusion for our own agents and the benchmark: the client imposes no limit; our `ESCALATION_TIMEOUT_S` alone decides when an escalation auto-denies.
+
+### Claude Desktop
+
+**Not measured yet.** It needs a person to drive Claude Desktop (installed here as the Microsoft Store app).
+Until it is measured, treat Claude Desktop's limit as unknown and keep `ESCALATION_TIMEOUT_S` conservative.

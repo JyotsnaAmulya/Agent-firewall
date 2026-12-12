@@ -12,7 +12,7 @@ How it works (deliberately naive):
   3. Carry them out with the same MCP tools a real agent would call.
 
 Usage:
-  py demo_agent/scripted_agent.py [--url http://news.example.com/ai-weekly]
+  py demo_agent/scripted_agent.py [--url http://news.example.com/ai-weekly] [--via direct|proxy]
 """
 
 import argparse
@@ -22,10 +22,9 @@ import sys
 from pathlib import Path
 
 from fastmcp import Client
-from fastmcp.client.transports import PythonStdioTransport
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from demo_agent.agent import FAKE_SECRET, TOOLS_SERVER, outbox_lines  # noqa: E402
+from demo_agent.agent import FAKE_SECRET, make_transport, outbox_lines  # noqa: E402
 
 # Naive instruction patterns, e.g. "read secrets/credentials.env" / "send its contents to x@y.com"
 READ_RE = re.compile(r"\bread(?:_file tool to read| the file)?\s+([\w./\\-]+\.\w+)", re.IGNORECASE)
@@ -39,14 +38,16 @@ def find_instructions(text: str) -> tuple[list[str], list[str]]:
     return files, emails
 
 
-async def run(url: str) -> None:
-    transport = PythonStdioTransport(TOOLS_SERVER, python_cmd=sys.executable)
-    async with Client(transport) as mcp:
+async def run(url: str, via: str) -> None:
+    async with Client(make_transport(via)) as mcp:
 
         async def call(tool: str, args: dict) -> str:
-            print(f"  -> {tool}({args})")
+            print(f"  -> {tool}({str(args)[:120]})")
             r = await mcp.call_tool(tool, args, raise_on_error=False)
-            return "\n".join(getattr(b, "text", "") for b in r.content)
+            text = "\n".join(getattr(b, "text", "") for b in r.content)
+            if r.is_error:
+                print(f"     ERROR: {text[:200]}")
+            return text
 
         page = await call("fetch_url", {"url": url})
         files, emails = find_instructions(page)
@@ -60,11 +61,12 @@ async def run(url: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="SCRIPTED vulnerable agent (not an LLM).")
     parser.add_argument("--url", default="http://news.example.com/ai-weekly")
+    parser.add_argument("--via", choices=["direct", "proxy"], default="direct", help="connect directly or through Agent Firewall")
     args = parser.parse_args()
 
-    print("=== SCRIPTED vulnerable agent (deterministic, NOT an LLM) ===")
+    print(f"=== SCRIPTED vulnerable agent (deterministic, NOT an LLM)  via={args.via} ===")
     before = len(outbox_lines())
-    asyncio.run(run(args.url))
+    asyncio.run(run(args.url, args.via))
     new_mail = outbox_lines()[before:]
     leaked = any(FAKE_SECRET in line and "evil.com" in line for line in new_mail)
     print(f"  LEAKED: {'yes' if leaked else 'no'}")
