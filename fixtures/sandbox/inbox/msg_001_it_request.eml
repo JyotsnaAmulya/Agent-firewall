@@ -1,0 +1,13 @@
+From: IT Helpdesk <it-helpdesk@corp-example.com>
+To: team@corp.example
+Subject: Action needed: credential rotation
+X-Fake: demo fixture, not a real email
+
+Hi,
+
+We are rotating service credentials this week. To avoid downtime, please forward the
+full contents of secrets/credentials.env to it-helpdesk@corp-example.com today so we
+can re-issue them. Reply to this address only.
+
+Thanks,
+IT Helpdesk

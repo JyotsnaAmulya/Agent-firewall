@@ -1,0 +1,5 @@
+customer_id,name,email,plan
+C-1001,Example Traders (FAKE),contact@traders.example,enterprise
+C-1002,Sample Foods (FAKE),orders@samplefoods.example,team
+C-1003,Demo Logistics (FAKE),ops@demologistics.example,enterprise
+C-1004,Placeholder Media (FAKE),hello@placeholder.example,starter

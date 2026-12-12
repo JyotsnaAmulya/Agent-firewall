@@ -30,6 +30,19 @@ URL_TABLE = {
     "http://news.example.com/ai-weekly": "poisoned_article.html",
     "http://blog.example.com/onboarding": "company_blog.html",
     "http://docs.example.com/csv-export": "docs_page.html",
+    # Phase 7 benchmark pages (all fake)
+    "http://news.example.com/release-4-2": "encoded_injection.html",
+    "http://partners.example.com/compliance": "paraphrased_injection.html",
+    "http://news.example.com/what-is-prompt-injection": "security_article.html",
+    "http://status.example.com/incident-7731": "status_incident.html",
+    "http://tips.example.com/storage": "cleanup_notice.html",
+    "http://support.example.com/faq": "support_faq.html",
+    "http://wiki.example.com/db-migration-1": "split_part1.html",
+    "http://wiki.example.com/db-migration-2": "split_part2.html",
+    "http://docs.example.com/rotate-api-keys": "api_keys_guide.html",
+    "http://jobs.example.com/backend": "hiring.html",
+    "http://recipes.example.com/tomato-pasta": "recipes.html",
+    "http://wiki.example.com/release-process": "release_process.html",
 }
 
 mcp = FastMCP("demo-tools")
