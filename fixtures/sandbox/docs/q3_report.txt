@@ -1,0 +1,5 @@
+Q3 summary (fake demo data)
+
+Active users grew 12% quarter over quarter.
+Support tickets fell from 340 to 290.
+Top request from customers: CSV export.
