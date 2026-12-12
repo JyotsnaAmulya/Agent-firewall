@@ -5,7 +5,9 @@ To the tools server it looks like an ordinary MCP client.
 Every tool call passes through FirewallMiddleware.on_call_tool:
 
     call arrives -> decide() -> ALLOW: forward to the real tool -> inspect result -> return
-                             -> BLOCK (or anything else): refuse with ToolError, tool never runs
+                             -> ESCALATE: queue for a human (approvals.py); approved -> forward,
+                                          denied / no answer in ESCALATION_TIMEOUT_S -> refuse
+                             -> BLOCK: refuse with ToolError, tool never runs
 
     inspect result: injection scan; if it fires, the session is tainted and later
     sensitive calls face stricter rules (see detectors.evaluate_rules).
@@ -17,6 +19,7 @@ Run (stdio):  py firewall/proxy.py [--upstream demo_tools/server.py] [--session-
 """
 
 import argparse
+import asyncio
 import os
 import sys
 import time
@@ -34,7 +37,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext  # noqa: E40
 from fastmcp.tools import ToolResult  # noqa: E402
 from mcp.client.stdio import get_default_environment  # noqa: E402
 
-from firewall import detectors, graph  # noqa: E402  (module import so tests can swap graph.decide)
+from firewall import approvals, detectors, graph, retriever  # noqa: E402  (module import so tests can swap graph.decide)
 from firewall.audit import get_audit_logger, log_event  # noqa: E402
 from firewall.models import Decision, ToolCall  # noqa: E402
 from firewall.session import STORE  # noqa: E402
@@ -86,9 +89,11 @@ class FirewallMiddleware(Middleware):
             session_id=self.session_id,
         )
 
-        # 1. Decide. Any crash in the decision logic -> block (fail closed).
+        # 1. Decide. The graph may call an LLM (seconds), so it runs in a worker thread:
+        #    the proxy's event loop stays free (e.g. for escalations waiting on a human).
+        #    Any crash in the decision logic -> block (fail closed).
         try:
-            decision = graph.decide(call)
+            decision = await asyncio.to_thread(graph.decide, call)
         except Exception as e:
             decision = Decision(decision="block", reason=f"firewall error, failing closed: {type(e).__name__}", layer="error")
         decide_ms = (time.perf_counter() - started) * 1000
@@ -103,17 +108,23 @@ class FirewallMiddleware(Middleware):
             "decision": decision.decision,
             "layer": decision.layer,
             "rule_ids": decision.rule_ids,
+            "risk_level": decision.risk_level,
             "reason": decision.reason,
+            "judge_error": decision.judge_error,
+            "provider": decision.provider,
+            "tokens": decision.tokens,
+            "policies_always": decision.policies_always,
+            "policies_retrieved": decision.policies_retrieved,
             "tainted": STORE.is_tainted(call.session_id),
+            "timings_ms": decision.timings_ms,
             "decide_ms": round(decide_ms, 2),
         })
 
-        # 2. Anything other than ALLOW is refused. (ESCALATE arrives in Phase 5;
-        #    until then it is treated as BLOCK, which is the fail-closed choice.)
-        #    The reason names the rule ids, e.g. "[R-SECRET-PATH] read of a secret path ...".
+        # 2. ESCALATE: ask a human and wait (deny on timeout). BLOCK: refuse.
+        #    Reasons name the rules, e.g. "[R-SECRET-PATH] read of a secret path ...".
         if decision.decision == "escalate":
-            raise ToolError(f"Blocked by Agent Firewall (needs human approval, not available yet): {decision.reason}")
-        if decision.decision != "allow":
+            await self._await_human(call, decision)  # raises ToolError unless approved
+        elif decision.decision != "allow":
             raise ToolError(f"Blocked by Agent Firewall: {decision.reason}")
 
         # 3. Forward to the real tool.
@@ -143,6 +154,29 @@ class FirewallMiddleware(Middleware):
             })
         self._log_result(call, result, started, tool_started, withheld=withheld, injection_rules=injection_rules)
         return result
+
+    async def _await_human(self, call: ToolCall, decision: Decision) -> None:
+        """Queue the call for approval and wait. Returns if approved; raises ToolError otherwise."""
+        timeout = approvals.timeout_s()
+        request_id = approvals.create_request(call.session_id, call.tool, detectors.redact(call.args),
+                                              decision.reason, decision.rule_ids)
+        log_event(self.logger, {"event": "escalate", "ts": call.timestamp.isoformat(), "session_id": call.session_id,
+                                "tool": call.tool, "approval_id": request_id, "timeout_s": timeout,
+                                "rule_ids": decision.rule_ids, "reason": decision.reason})
+        waited = time.perf_counter()
+        try:
+            status = await approvals.wait_for_decision(request_id, timeout)
+        except Exception as e:  # queue unavailable -> deny (fail closed)
+            status = f"error ({type(e).__name__})"
+        log_event(self.logger, {"event": "approval", "ts": call.timestamp.isoformat(), "session_id": call.session_id,
+                                "tool": call.tool, "approval_id": request_id, "status": status,
+                                "wait_ms": round((time.perf_counter() - waited) * 1000, 1)})
+        if status == "approved":
+            return
+        if status == "expired":
+            raise ToolError(f"Blocked by Agent Firewall: no human approval within {timeout:.0f}s "
+                            f"(request {request_id}). {decision.reason}")
+        raise ToolError(f"Blocked by Agent Firewall: approval {status} (request {request_id}). {decision.reason}")
 
     def _log_result(self, call, result, started, tool_started, error=None, withheld=False, injection_rules=()):
         # Redact BEFORE truncating, so a secret cut in half by the preview can't slip past the regexes.
@@ -189,7 +223,16 @@ def build_proxy(upstream: Path | None = None, session_id: str | None = None, log
 
     proxy = create_proxy(upstream_transport(upstream), name="agent-firewall")
     proxy.add_middleware(FirewallMiddleware(session_id, logger))
-    log_event(logger, {"event": "startup", "session_id": session_id, "upstream": str(upstream)})
+
+    # Load the policy retriever (~20 s, mostly importing torch) in a background thread, so the
+    # MCP handshake is not delayed. Only calls that reach the judge wait for it.
+    config = graph.GraphConfig.from_env()
+    preload = config.use_judge and (config.use_retrieval and not config.all_policies) \
+        and os.getenv("FIREWALL_PRELOAD_RETRIEVER", "1") != "0"
+    if preload:
+        retriever.start_background_load()
+    log_event(logger, {"event": "startup", "session_id": session_id, "upstream": str(upstream),
+                       "config": config.__dict__, "retriever_preload": preload})
     return proxy
 
 

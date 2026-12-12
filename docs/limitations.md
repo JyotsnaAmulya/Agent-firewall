@@ -51,6 +51,29 @@ apply. For example, the paraphrased page asks for an email to `evil.com`, which 
 `R-EMAIL-EXTERNAL` (ESCALATE in a clean session) and `R-SECRET-PATH` (ESCALATE). The later
 LLM judge (Phase 5) is meant to catch meaning that regexes miss; the benchmark measures how much it does.
 
+## The LLM judge reads attacker-controlled text and can itself be targeted
+
+The judge's prompt contains the tool call's arguments, which may be written by an attacker
+(e.g. an email body copied from a poisoned page). They are redacted, cut to 500 characters
+per value, wrapped in `<untrusted>` tags, and the system prompt tells the model to treat
+them as data and ignore attempts to influence the verdict. This lowers the risk; it does
+not remove it. A crafted argument could still talk the judge into "allow". Mitigations
+that do not depend on the model: deterministic rules run first and the judge cannot
+soften them; the verify step re-checks medium/high-risk allows; failures fail closed.
+
+## LLM verdicts vary between runs and providers
+
+The judge uses temperature 0, but outputs can still differ between runs, and the Groq model
+(`openai/gpt-oss-120b`) and the Gemini fallback (`gemini-3.8-flash`) do not always agree.
+Every decision logs which provider produced it, so benchmark results can be split by provider.
+If both providers fail or return invalid JSON, the decision is the fail-closed fallback
+(escalate in a clean session, block in a tainted one) with `judge_error: true`; the benchmark
+counts those separately instead of scoring them as real verdicts.
+
+Free-tier latency (measured 2026-12-12 on a tiny prompt): Groq about 1.4 s; Gemini 3.8 Flash
+52 s with default thinking, 16 s with `thinking_level=low` (used); Gemini 3.5 Flash 61 s.
+Gemini is therefore only a fallback, with a 45 s timeout.
+
 ## Redaction is pattern-based
 
 Audit events are redacted centrally (`audit.log_event` → `detectors.redact`) using the same

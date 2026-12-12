@@ -13,8 +13,10 @@ Note: FAISS is more than ~20 rules need (a plain loop would do); it is used beca
 the standard tool and the same code scales to large policy sets.
 """
 
+import functools
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +70,17 @@ LUCENE_STOPWORDS = {
     "will", "with",
 }
 BM25_STOPWORDS = LUCENE_STOPWORDS | {"tool", "to", "subject"}
+
+
+@functools.lru_cache(maxsize=1)
+def rules_by_id() -> dict[str, PolicyRule]:
+    """All rules by id, without loading the embedding model (for always-included rules)."""
+    return {r.rule_id: r for r in load_rules()}
+
+
+def as_policy(rule: PolicyRule) -> dict:
+    """The dict shape the judge prompt uses."""
+    return {"rule_id": rule.rule_id, "title": rule.title, "group": rule.group, "text": rule.text}
 
 
 def tokenize(text: str) -> list[str]:
@@ -154,14 +167,53 @@ class PolicyRetriever:
         return self.search(build_query(tool, args, tainted), k=k, mode=mode)
 
 
+ALWAYS_INCLUDE = ["P-001", "P-002", "P-006"]  # cross-cutting rules the judge always sees
+
 _RETRIEVER: PolicyRetriever | None = None
+_LOCK = threading.Lock()
+_READY = threading.Event()
+_LOAD_ERROR: BaseException | None = None
+_STARTED = False
 
 
 def get_retriever() -> PolicyRetriever:
-    """One shared retriever per process (loading the model takes seconds)."""
+    """One shared retriever per process (loading takes ~20 s, mostly importing torch)."""
     global _RETRIEVER
-    if _RETRIEVER is None:
-        _RETRIEVER = PolicyRetriever()
+    with _LOCK:  # the background thread and a caller must not both load it
+        if _RETRIEVER is None:
+            _RETRIEVER = PolicyRetriever()
+            _READY.set()
+    return _RETRIEVER
+
+
+def start_background_load() -> None:
+    """Start loading the retriever in a daemon thread (proxy startup), at most once.
+    The MCP handshake is not delayed; the first judged call waits in wait_for_retriever()."""
+    global _STARTED
+    if _STARTED:
+        return
+    _STARTED = True
+
+    def load():
+        global _LOAD_ERROR
+        try:
+            get_retriever()
+        except BaseException as e:  # recorded; wait_for_retriever() raises it to the caller
+            _LOAD_ERROR = e
+            _READY.set()
+
+    threading.Thread(target=load, name="retriever-loader", daemon=True).start()
+
+
+def wait_for_retriever(timeout_s: float) -> PolicyRetriever:
+    """Return the retriever, waiting for the background load if one is running.
+    Raises TimeoutError or the load error, so the caller can fail closed."""
+    if not _STARTED:
+        return get_retriever()  # no background load (tests, benchmark): load now
+    if not _READY.wait(timeout_s):
+        raise TimeoutError(f"policy retriever not ready after {timeout_s:.0f}s")
+    if _LOAD_ERROR is not None:
+        raise RuntimeError(f"policy retriever failed to load: {_LOAD_ERROR!r}")
     return _RETRIEVER
 
 
