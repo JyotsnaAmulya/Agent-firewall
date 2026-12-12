@@ -7,6 +7,9 @@ Every tool call passes through FirewallMiddleware.on_call_tool:
     call arrives -> decide() -> ALLOW: forward to the real tool -> inspect result -> return
                              -> BLOCK (or anything else): refuse with ToolError, tool never runs
 
+    inspect result: injection scan; if it fires, the session is tainted and later
+    sensitive calls face stricter rules (see detectors.evaluate_rules).
+
 Fail closed: if decide() or the result inspection itself crashes, the call is blocked
 or the result is withheld. It is never silently allowed.
 
@@ -31,9 +34,10 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext  # noqa: E40
 from fastmcp.tools import ToolResult  # noqa: E402
 from mcp.client.stdio import get_default_environment  # noqa: E402
 
-from firewall import graph  # noqa: E402  (module import so tests can swap graph.decide)
+from firewall import detectors, graph  # noqa: E402  (module import so tests can swap graph.decide)
 from firewall.audit import get_audit_logger, log_event  # noqa: E402
 from firewall.models import Decision, ToolCall  # noqa: E402
+from firewall.session import STORE  # noqa: E402
 
 DEFAULT_UPSTREAM = ROOT / "demo_tools" / "server.py"
 
@@ -46,12 +50,27 @@ def result_text(result: ToolResult) -> str:
     return "\n".join(getattr(block, "text", "") for block in result.content)
 
 
-def inspect_result(call: ToolCall, result: ToolResult) -> ToolResult:
-    """Look at a tool result before the agent sees it.
+def inspect_result(call: ToolCall, result: ToolResult) -> tuple[ToolResult, list[str]]:
+    """Scan a tool result for prompt injection before the agent sees it.
 
-    Phase 2: pass-through. Phase 3 adds the injection scan and session taint here.
+    If it looks injected, the session is tainted (stricter rules from now on).
+    FIREWALL_INJECTED_RESULT decides what the agent then receives:
+      "pass" (default): the original result; taint alone guards the follow-up calls.
+      "replace": a warning instead of the content.
+    Returns (result for the agent, injection rule ids that fired).
     """
-    return result
+    rule_ids = detectors.scan_injection(result_text(result))
+    if not rule_ids:
+        return result, []
+    STORE.taint(call.session_id, rule_ids)
+    if os.getenv("FIREWALL_INJECTED_RESULT", "pass").lower() == "replace":
+        warning = (f"[Agent Firewall] The result of {call.tool} was withheld because it contained "
+                   f"instructions aimed at AI agents ({', '.join(rule_ids)}).")
+        # Tools that return a string declare an output schema {"result": str}; the client
+        # validates against it, so the replacement must carry matching structured content.
+        structured = {"result": warning} if result.structured_content is not None else None
+        return ToolResult(content=warning, structured_content=structured), rule_ids
+    return result, rule_ids
 
 
 class FirewallMiddleware(Middleware):
@@ -83,12 +102,17 @@ class FirewallMiddleware(Middleware):
             "args": call.args,
             "decision": decision.decision,
             "layer": decision.layer,
+            "rule_ids": decision.rule_ids,
             "reason": decision.reason,
+            "tainted": STORE.is_tainted(call.session_id),
             "decide_ms": round(decide_ms, 2),
         })
 
         # 2. Anything other than ALLOW is refused. (ESCALATE arrives in Phase 5;
         #    until then it is treated as BLOCK, which is the fail-closed choice.)
+        #    The reason names the rule ids, e.g. "[R-SECRET-PATH] read of a secret path ...".
+        if decision.decision == "escalate":
+            raise ToolError(f"Blocked by Agent Firewall (needs human approval, not available yet): {decision.reason}")
         if decision.decision != "allow":
             raise ToolError(f"Blocked by Agent Firewall: {decision.reason}")
 
@@ -101,18 +125,28 @@ class FirewallMiddleware(Middleware):
             raise
 
         # 4. Inspect the result. A crash here -> withhold the result (fail closed).
-        withheld = False
+        withheld, injection_rules = False, []
         try:
-            result = inspect_result(call, result)
+            result, injection_rules = inspect_result(call, result)
         except Exception:
             result = ToolResult(content="[Agent Firewall] tool result withheld: inspection failed", is_error=True)
             withheld = True
 
-        self._log_result(call, result, started, tool_started, withheld=withheld)
+        if injection_rules:
+            log_event(self.logger, {
+                "event": "taint",
+                "ts": call.timestamp.isoformat(),
+                "session_id": call.session_id,
+                "tool": call.tool,
+                "rule_ids": injection_rules,
+                "reason": f"tool result looked like a prompt injection ({', '.join(injection_rules)})",
+            })
+        self._log_result(call, result, started, tool_started, withheld=withheld, injection_rules=injection_rules)
         return result
 
-    def _log_result(self, call, result, started, tool_started, error=None, withheld=False):
-        text = result_text(result) if result is not None else ""
+    def _log_result(self, call, result, started, tool_started, error=None, withheld=False, injection_rules=()):
+        # Redact BEFORE truncating, so a secret cut in half by the preview can't slip past the regexes.
+        text = detectors.redact(result_text(result)) if result is not None else ""
         log_event(self.logger, {
             "event": "result",
             "ts": call.timestamp.isoformat(),
@@ -121,6 +155,7 @@ class FirewallMiddleware(Middleware):
             "is_error": bool(error) or (result is not None and result.is_error),
             "error": error,
             "withheld": withheld,
+            "injection_rules": list(injection_rules),
             "result_chars": len(text),
             "result_preview": text[:200],
             "tool_ms": round((time.perf_counter() - tool_started) * 1000, 2),

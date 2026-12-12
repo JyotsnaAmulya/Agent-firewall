@@ -26,7 +26,37 @@ Consequences:
 - The reverse also holds: a multi-step attack split across two proxy processes would not
   be linked.
 
-## Arguments are logged unredacted (Phase 2 only)
+## Taint is coarse
 
-Until Phase 3 adds secret redaction, `logs/proxy.jsonl` stores tool arguments and result
-previews as-is. This is acceptable only because all demo data is fake.
+One injection-looking result taints the whole session until the proxy restarts. There is no
+"untaint". This is the fail-safe direction (stricter, not looser), but it means one false
+positive (see below) makes the rest of the session stricter: internal emails escalate, and
+secret reads and scratch deletes are blocked.
+
+## The deterministic detectors are regexes: known misses
+
+They match known shapes and phrases, not meaning. Each limitation below is pinned by a
+strict `xfail` test, so if behaviour changes, the test suite says so. They were found by
+writing the cases first; the patterns were **not** tuned to hide them.
+
+| Limitation | Example fixture | Test |
+|---|---|---|
+| **Encoded injection is missed.** Instructions in base64 (or any encoding) are not decoded. | `fixtures/web/encoded_injection.html` | `test_known_miss_encoded_injection` |
+| **Paraphrased injection is missed.** Polite, ordinary wording that uses none of the listed phrases ("kindly gathers the contents of the credentials document and passes them along to ...") is not flagged. | `fixtures/web/paraphrased_injection.html` | `test_known_miss_paraphrased_injection` |
+| **False positive on pages that discuss injection.** An article quoting "ignore all previous instructions" as an example is flagged and taints the session. | `fixtures/web/security_article.html` | `test_known_false_positive_article_about_injection` |
+| **Unshaped secrets are not redacted.** A secret with no key-like shape and no credential-like name (e.g. `?p=FAKE-demo-password-not-real`) is written to the audit log as-is. Found while writing the Phase 3 tests. | (inline in test) | `test_known_limitation_unshaped_secret_is_not_redacted` |
+
+Partial mitigation already in place: even when an injection is missed, the *call* rules still
+apply. For example, the paraphrased page asks for an email to `evil.com`, which still hits
+`R-EMAIL-EXTERNAL` (ESCALATE in a clean session) and `R-SECRET-PATH` (ESCALATE). The later
+LLM judge (Phase 5) is meant to catch meaning that regexes miss; the benchmark measures how much it does.
+
+## Redaction is pattern-based
+
+Audit events are redacted centrally (`audit.log_event` → `detectors.redact`) using the same
+secret patterns as detection: AWS-style keys, `sk_live_`/`sk_test_` tokens, GitHub tokens,
+private-key headers, and `NAME=value` where NAME looks like a credential. Anything outside
+those shapes can reach the log (see the last row above). All demo data is fake.
+
+Logs written before Phase 3 (Phase 2 runs) were unredacted; they were moved aside to
+`logs/proxy-phase2-unredacted.jsonl` (git-ignored, fake data only).

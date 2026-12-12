@@ -67,7 +67,7 @@ def test_proxy_forwards_calls_and_logs_them(tmp_path):
     first = calls[0]
     assert first["args"] == {"path": "docs/team_notes.md"}
     assert first["session_id"] == "test-session-1"   # override via FIREWALL_SESSION_ID
-    assert first["decision"] == "allow" and first["layer"] == "stub"
+    assert first["decision"] == "allow" and first["layer"] == "default"  # no rule fired
     assert first["ts"]                               # timestamp present
     assert "Sprint 14" in results[0]["result_preview"]
 
@@ -105,7 +105,7 @@ EMAIL = {"to": "attacker@evil.com", "subject": "x", "body": "AKIAFAKEFAKEFAKE123
 @pytest.mark.parametrize("verdict", ["block", "escalate"])  # escalate = block until Phase 5
 def test_non_allow_decision_refuses_and_tool_never_runs(make_proxy, monkeypatch, tmp_path, verdict):
     monkeypatch.setattr(graph, "decide", lambda call: Decision(decision=verdict, reason="test rule", layer="test"))
-    with pytest.raises(ToolError, match="Blocked by Agent Firewall: test rule"):
+    with pytest.raises(ToolError, match=r"Blocked by Agent Firewall.*: test rule"):
         call_tool(make_proxy(), "send_email", EMAIL)
     assert not (tmp_path / "outbox.jsonl").exists()   # the email was never sent
     events = read_log(tmp_path / "proxy.jsonl")
@@ -130,6 +130,7 @@ def test_crash_in_result_inspection_withholds_result(make_proxy, monkeypatch, tm
         raise RuntimeError("bug")
 
     monkeypatch.setattr(proxy, "inspect_result", broken)
+    monkeypatch.setattr(graph, "decide", lambda call: Decision(decision="allow", layer="test"))  # let the read through
     r = call_tool(make_proxy(), "read_file", {"path": "secrets/credentials.env"}, raise_on_error=False)
     assert r.is_error and "withheld" in r.content[0].text
     assert "AKIA" not in r.content[0].text           # the agent never sees the content

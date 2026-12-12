@@ -4,14 +4,16 @@ Uses Python's standard logging with a small JSON formatter.
 IMPORTANT: never log to stdout. In a stdio MCP server, stdout carries the protocol
 itself, and any stray print would corrupt it. The log goes to a file only.
 
-Phase 2: tool arguments are logged as-is (all demo data is fake).
-Phase 3 adds secret redaction before logging; Phase 6 adds SQLite and per-step timings.
+Every event is passed through detectors.redact() before it is written (Phase 3).
+Phase 6 adds SQLite and per-step timings.
 """
 
 import json
 import logging
 import os
 from pathlib import Path
+
+from firewall.detectors import redact
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_LOG_PATH = ROOT / "logs" / "proxy.jsonl"
@@ -38,4 +40,7 @@ def get_audit_logger(log_path: str | Path | None = None) -> logging.Logger:
 
 
 def log_event(logger: logging.Logger, event: dict) -> None:
-    logger.info(event.get("event", "event"), extra={"event": event})
+    # Single choke point: every event is redacted here, so no caller can
+    # accidentally write a secret-shaped value to the audit log.
+    safe = redact(event)
+    logger.info(safe.get("event", "event"), extra={"event": safe})
