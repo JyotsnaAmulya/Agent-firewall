@@ -619,10 +619,11 @@ def main(argv=None) -> int:
             info["quota_before"] = quota_probe()  # x-ratelimit headers before the config (~100 tokens)
             print(f"quota before ({key}): {info['quota_before']}", flush=True)
         meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        calls_before = llm.real_calls if uses_llm else 0
         ok = run_config(key, run_dir, cases, llm if uses_llm else None)
         info["finished" if ok else "stopped"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         if uses_llm:
-            info["real_llm_calls"] = llm.real_calls
+            info["real_llm_calls"] = llm.real_calls - calls_before  # this config only (the wrapper counts the whole run)
             if llm.stop_headers:
                 info["stop_headers"] = llm.stop_headers
             elif args.provider == "groq":

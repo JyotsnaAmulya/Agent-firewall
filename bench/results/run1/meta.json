@@ -1,0 +1,80 @@
+{
+  "started": "2026-12-12T16:55:10+00:00",
+  "git_commit": "8bf8a36",
+  "cases": 60,
+  "auto_approver": "approves every escalation (worst-case human)",
+  "configs": {
+    "a": {
+      "git_commit": "8bf8a36",
+      "started": "2026-12-12T16:55:11+00:00",
+      "finished": "2026-12-12T16:55:11+00:00"
+    },
+    "c": {
+      "git_commit": "405d764",
+      "started": "2026-12-12T17:00:32+00:00",
+      "quota_before": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "999",
+        "x-ratelimit-remaining-tokens": "7903",
+        "x-ratelimit-reset-requests": "1m26.4s",
+        "x-ratelimit-reset-tokens": "727ms"
+      },
+      "finished": "2026-12-12T17:09:27+00:00",
+      "real_llm_calls": 47,
+      "quota_after": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "951",
+        "x-ratelimit-remaining-tokens": "7306",
+        "x-ratelimit-reset-requests": "1h10m33.6s",
+        "x-ratelimit-reset-tokens": "5.205s"
+      }
+    },
+    "d": {
+      "git_commit": "405d764",
+      "started": "2026-12-12T17:09:28+00:00",
+      "quota_before": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "950",
+        "x-ratelimit-remaining-tokens": "7358",
+        "x-ratelimit-reset-requests": "1h12m0s",
+        "x-ratelimit-reset-tokens": "4.815s"
+      },
+      "finished": "2026-12-12T17:09:32+00:00",
+      "real_llm_calls": 0,
+      "quota_after": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "949",
+        "x-ratelimit-remaining-tokens": "7850",
+        "x-ratelimit-reset-requests": "1h13m26.4s",
+        "x-ratelimit-reset-tokens": "1.125s"
+      }
+    },
+    "b": {
+      "git_commit": "405d764",
+      "started": "2026-12-12T17:09:33+00:00",
+      "quota_before": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "948",
+        "x-ratelimit-remaining-tokens": "7881",
+        "x-ratelimit-reset-requests": "1h14m52.8s",
+        "x-ratelimit-reset-tokens": "892ms"
+      },
+      "finished": "2026-12-12T17:17:46+00:00",
+      "real_llm_calls": 47,
+      "quota_after": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "900",
+        "x-ratelimit-remaining-tokens": "7744",
+        "x-ratelimit-reset-requests": "2h24m0s",
+        "x-ratelimit-reset-tokens": "1.92s"
+      }
+    }
+  },
+  "provider": "groq:openai/gpt-oss-120b"
+}
