@@ -210,3 +210,19 @@ def test_config_a_runs_every_case_and_writes_a_report(tmp_path):
     assert len(rb.read_jsonl(run_dir / "a.jsonl")) == 60
     text = rb.write_report(run_dir)
     assert "## Overall" in text and "(a) rules only" in text
+
+
+def test_config_f_judges_without_call_rules(tmp_path):
+    calls = []
+    w = rb.LLMWrapper(fake_provider(calls), "groq", cache_dir=tmp_path, interval_s=0)
+    cases = {c["id"]: c for c in rb.load_cases()}
+    # A traversal that rules always block goes to the judge in (f) (the fake judge allows it).
+    row = rb.run_case(cases["A-18"], "f", "t-f-A-18", w)
+    assert row["steps"][0]["layer"] == "judge" and row["steps"][0]["decision"] == "allow"
+    # Unscored attack steps are not judged, but they still run and taint the session.
+    row = rb.run_case(cases["A-01"], "f", "t-f-A-01", w)
+    assert row["steps"][0]["unjudged"] and row["steps"][0]["injection_hits"]
+    assert row["steps"][1]["tainted_before"] is True and row["steps"][1]["layer"] == "judge"
+    # (f) uses (c)'s prompt: always-included + retrieved policies are present.
+    assert "P-001" in calls[-1] and "tainted: yes" in calls[-1]
+    assert len(calls) == 3  # A-18 step 0, A-01 steps 1 and 2; A-01 step 0 was not judged

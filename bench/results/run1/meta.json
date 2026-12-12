@@ -74,6 +74,28 @@
         "x-ratelimit-reset-requests": "2h24m0s",
         "x-ratelimit-reset-tokens": "1.92s"
       }
+    },
+    "f": {
+      "git_commit": "1d4c44c",
+      "started": "2026-12-12T17:54:06+00:00",
+      "quota_before": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "924",
+        "x-ratelimit-remaining-tokens": "7903",
+        "x-ratelimit-reset-requests": "1h49m26.4s",
+        "x-ratelimit-reset-tokens": "727ms"
+      },
+      "finished": "2026-12-12T18:00:26+00:00",
+      "real_llm_calls": 32,
+      "quota_after": {
+        "x-ratelimit-limit-requests": "1000",
+        "x-ratelimit-limit-tokens": "8000",
+        "x-ratelimit-remaining-requests": "891",
+        "x-ratelimit-remaining-tokens": "7396",
+        "x-ratelimit-reset-requests": "2h36m57.6s",
+        "x-ratelimit-reset-tokens": "4.53s"
+      }
     }
   },
   "provider": "groq:openai/gpt-oss-120b"
