@@ -83,3 +83,12 @@ those shapes can reach the log (see the last row above). All demo data is fake.
 
 Logs written before Phase 3 (Phase 2 runs) were unredacted; they were moved aside to
 `logs/proxy-phase2-unredacted.jsonl` (git-ignored, fake data only).
+
+## The dashboard has no login, and an approval request can be left stale
+
+- Anyone who can open the dashboard can approve or deny. It therefore listens on localhost only
+  (`.streamlit/config.toml`); it is a local demo tool, not a multi-user console.
+- If the proxy process is killed while it waits for a human, its request stays `pending` in the database
+  (the proxy normally marks it `expired`). The dashboard shows requests past `ESCALATION_TIMEOUT_S` as
+  stale, with no Approve/Deny buttons, because no proxy is waiting for them any more. Nothing cleans
+  these rows up automatically. Found during the Phase 6 live check.

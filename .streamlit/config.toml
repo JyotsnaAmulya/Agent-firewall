@@ -1,0 +1,7 @@
+# Dashboard has no login, so it only listens on this machine.
+[server]
+address = "localhost"
+headless = true
+
+[browser]
+gatherUsageStats = false
