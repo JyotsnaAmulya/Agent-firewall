@@ -59,8 +59,20 @@ def load_rules(path: Path = POLICIES_PATH) -> list[PolicyRule]:
     return rules
 
 
+# BM25 only: Lucene's standard English stop words (EnglishAnalyzer) plus generic words that
+# appear in every query ("tool send_email; to ...; subject ..."). Without this, BM25 rewarded
+# rules for sharing filler words with the query (Run 1 in docs/retrieval-results.md).
+LUCENE_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into", "is", "it", "no", "not",
+    "of", "on", "or", "such", "that", "the", "their", "then", "there", "these", "they", "this", "to", "was",
+    "will", "with",
+}
+BM25_STOPWORDS = LUCENE_STOPWORDS | {"tool", "to", "subject"}
+
+
 def tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+    """Lowercase word tokens for BM25, without stop words."""
+    return [t for t in re.findall(r"[a-z0-9]+", text.lower()) if t not in BM25_STOPWORDS]
 
 
 def build_query(tool: str, args: dict[str, Any], tainted: bool = False) -> str:

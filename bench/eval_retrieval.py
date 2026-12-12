@@ -3,7 +3,8 @@
 A case is a hit@k if ANY of its labelled relevant policy ids is in the top k.
 Cases live in bench/retrieval_cases.json and were written before the first run.
 
-Run:  py bench/eval_retrieval.py
+Run:  py bench/eval_retrieval.py [cases.json]     (default: bench/retrieval_cases.json;
+      bench/retrieval_holdout.json is the hold-out set, never used for tuning)
 """
 
 import json
@@ -18,7 +19,9 @@ MODES = ["bm25", "vector", "hybrid"]
 
 
 def main() -> None:
-    cases = json.loads((ROOT / "bench" / "retrieval_cases.json").read_text(encoding="utf-8"))["cases"]
+    path = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "bench" / "retrieval_cases.json"
+    cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    print(f"cases: {path.name}")
     retriever = PolicyRetriever()
     print(f"{len(retriever.rules)} policy rules, {len(cases)} cases "
           f"({sum(c['hard'] for c in cases)} hard). Retriever loaded in {retriever.load_seconds:.1f}s\n")
